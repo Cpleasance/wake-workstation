@@ -137,6 +137,10 @@ pub struct CliArgs {
     #[arg(long)]
     pub sunshine_port: Option<u16>,
 
+    /// With --power: do it even if GPU jobs are running on the host
+    #[arg(long, requires = "power")]
+    pub force: bool,
+
     /// Stop once SSH answers: skip the Sunshine check and never launch Moonlight
     #[arg(long)]
     pub no_stream: bool,
@@ -289,12 +293,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             active_profile.thinkstation_ip,
             active_profile.ssh_port
         );
-        match net::execute_power_action_with_options(
+        match net::execute_power_action_forced(
             &active_profile.thinkstation_ip,
             &active_profile.thinkstation_user,
             act_str,
             active_profile.ssh_port,
             active_profile.ssh_strict_host_key_checking,
+            args.force,
         ) {
             Ok(msg) => {
                 println!("✅ Success: {}", msg);

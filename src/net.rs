@@ -501,15 +501,16 @@ pub fn execute_power_action(
     execute_power_action_with_options(host, user, action, port, false)
 }
 
-/// Remote SSH execution of power actions with configurable strict host key checking.
-pub fn execute_power_action_with_options(
-    host: &str,
-    user: &str,
-    action: &str,
-    port: u16,
-    strict_host_key_checking: bool,
-) -> Result<String, String> {
-    let cmd_str = match action.to_lowercase().as_str() {
+/// Exit status the remote guard uses when it refuses a power action.
+pub const POWER_REFUSED_EXIT: i32 = 75;
+
+/// Builds the remote shell command for a power action.
+///
+/// Unless `force` is set, the command first asks `nvidia-smi` for running GPU compute
+/// jobs and refuses if there are any, so a power action can't kill a training run.
+/// Hosts without `nvidia-smi` get no check.
+pub fn power_command(action: &str, force: bool) -> Result<String, String> {
+    let power = match action.to_lowercase().as_str() {
         "suspend" => "sudo -n systemctl suspend || systemctl suspend",
         "reboot" => "sudo -n systemctl reboot || systemctl reboot || sudo -n reboot || reboot",
         "shutdown" | "poweroff" => {
@@ -517,6 +518,41 @@ pub fn execute_power_action_with_options(
         }
         other => return Err(format!("Unknown power action '{}'", other)),
     };
+    if force {
+        return Ok(power.to_string());
+    }
+    Ok(format!(
+        "jobs=$(nvidia-smi --query-compute-apps=pid,process_name,used_memory \
+         --format=csv,noheader 2>/dev/null | tr '\\n' ';'); \
+         if [ -n \"$jobs\" ]; then echo \"GPU jobs running ($jobs) so not doing {action}; \
+         use --force to do it anyway\" >&2; exit {POWER_REFUSED_EXIT}; fi; {power}",
+        action = action.to_lowercase(),
+    ))
+}
+
+/// Remote SSH execution of power actions with configurable strict host key checking.
+/// Refuses while GPU jobs are running; see [`power_command`].
+pub fn execute_power_action_with_options(
+    host: &str,
+    user: &str,
+    action: &str,
+    port: u16,
+    strict_host_key_checking: bool,
+) -> Result<String, String> {
+    execute_power_action_forced(host, user, action, port, strict_host_key_checking, false)
+}
+
+/// Like [`execute_power_action_with_options`], but `force` skips the GPU job check.
+pub fn execute_power_action_forced(
+    host: &str,
+    user: &str,
+    action: &str,
+    port: u16,
+    strict_host_key_checking: bool,
+    force: bool,
+) -> Result<String, String> {
+    let cmd = power_command(action, force)?;
+    let cmd_str = cmd.as_str();
 
     validate_host_token(user, "SSH user")?;
     validate_host_token(host, "SSH host")?;
@@ -550,6 +586,10 @@ pub fn execute_power_action_with_options(
             let stdout = String::from_utf8_lossy(&res.stdout).to_string();
             let stderr = String::from_utf8_lossy(&res.stderr).to_string();
             let combined = format!("{}\n{}", stdout, stderr);
+
+            if res.status.code() == Some(POWER_REFUSED_EXIT) {
+                return Err(stderr.trim().to_string());
+            }
 
             // A remote suspend/shutdown/reboot often closes the connection immediately
             if res.status.success()
