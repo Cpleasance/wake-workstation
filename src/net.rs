@@ -642,6 +642,35 @@ pub fn execute_power_action_forced(
     }
 }
 
+/// Quotes one argument for a Windows command line (ShellExecuteW takes a single string),
+/// so an app name like "Low Res Desktop" stays one argument.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn quote_windows_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.contains([' ', '\t', '"']) {
+        return arg.to_string();
+    }
+    let mut out = String::from("\"");
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.push_str(&"\\".repeat(backslashes));
+                out.push(c);
+                backslashes = 0;
+            }
+        }
+    }
+    out.push_str(&"\\".repeat(backslashes * 2));
+    out.push('"');
+    out
+}
+
 /// Check if a binary exists in system PATH.
 fn binary_in_path(name: &str) -> bool {
     if let Ok(path_var) = std::env::var("PATH") {
@@ -1074,7 +1103,13 @@ pub fn launch_moonlight_stream(host: Option<&str>, app: Option<&str>) -> bool {
         let args_str = if args_ref.is_empty() {
             None
         } else {
-            Some(args_ref.join(" "))
+            Some(
+                args_ref
+                    .iter()
+                    .map(|a| quote_windows_arg(a))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+            )
         };
 
         for lnk_path in get_windows_moonlight_lnk_paths() {
