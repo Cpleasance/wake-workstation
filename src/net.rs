@@ -508,7 +508,8 @@ pub const POWER_REFUSED_EXIT: i32 = 75;
 ///
 /// Unless `force` is set, the command first asks `nvidia-smi` for running GPU compute
 /// jobs and refuses if there are any, so a power action can't kill a training run.
-/// Hosts without `nvidia-smi` get no check.
+/// Hosts without a working `nvidia-smi` get no check: a broken driver prints its error to
+/// stdout, which must not read as a running job.
 pub fn power_command(action: &str, force: bool) -> Result<String, String> {
     let power = match action.to_lowercase().as_str() {
         "suspend" => "sudo -n systemctl suspend || systemctl suspend",
@@ -523,7 +524,7 @@ pub fn power_command(action: &str, force: bool) -> Result<String, String> {
     }
     Ok(format!(
         "jobs=$(nvidia-smi --query-compute-apps=pid,process_name,used_memory \
-         --format=csv,noheader 2>/dev/null | tr '\\n' ';'); \
+         --format=csv,noheader 2>/dev/null) || jobs=; jobs=$(printf %s \"$jobs\" | tr '\\n' ';'); \
          if [ -n \"$jobs\" ]; then echo \"GPU jobs running ($jobs) so not doing {action}; \
          use --force to do it anyway\" >&2; exit {POWER_REFUSED_EXIT}; fi; {power}",
         action = action.to_lowercase(),
