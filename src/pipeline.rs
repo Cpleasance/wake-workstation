@@ -171,7 +171,7 @@ impl PipelineState {
             last_check_completed: None,
             last_checked_stage: None,
         };
-        state.log(LogLevel::Info, "Antigravity Wake Pipeline initialized");
+        state.log(LogLevel::Info, "Wake pipeline initialised");
         state
     }
 
@@ -390,6 +390,26 @@ impl PipelineState {
         }
     }
 
+    fn mark_ready(&mut self, message: &str, start_moonlight: bool) {
+        self.stage = Stage::Ready;
+        self.status_message = message.to_string();
+        self.is_finished = true;
+        play_system_sound(SoundType::Success);
+
+        if start_moonlight && !self.auto_launched_moonlight {
+            self.auto_launched_moonlight = true;
+            self.log(LogLevel::Action, "Launching Moonlight streaming client...");
+            if launch_moonlight() {
+                self.log(LogLevel::Ok, "Moonlight client spawned successfully");
+            } else {
+                self.log(
+                    LogLevel::Warn,
+                    "Could not automatically find Moonlight binary to launch",
+                );
+            }
+        }
+    }
+
     /// Advances the pipeline state machine by one verification tick.
     pub fn tick(&mut self, config: &HostProfile, auto_launch_moonlight: bool) {
         if self.stage == Stage::Standby {
@@ -486,11 +506,15 @@ impl PipelineState {
                                 config.thinkstation_ip, config.ssh_port
                             ),
                         );
-                        self.stage = Stage::Sunshine;
-                        self.status_message = format!(
-                            "SSH online, checking Sunshine streaming port (:{})...",
-                            config.sunshine_port
-                        );
+                        if config.stream_check {
+                            self.stage = Stage::Sunshine;
+                            self.status_message = format!(
+                                "SSH online, checking Sunshine streaming port (:{})...",
+                                config.sunshine_port
+                            );
+                        } else {
+                            self.mark_ready("Host is online and SSH is ready", false);
+                        }
                     } else {
                         self.status_message = format!(
                             "Ping active ({}), waiting for SSH daemon port {}...",
@@ -515,24 +539,10 @@ impl PipelineState {
                                 config.thinkstation_ip, config.sunshine_port
                             ),
                         );
-                        self.stage = Stage::Ready;
-                        self.status_message =
-                            "Host is fully ready and online for game streaming!".to_string();
-                        self.is_finished = true;
-                        play_system_sound(SoundType::Success);
-
-                        if auto_launch_moonlight && !self.auto_launched_moonlight {
-                            self.auto_launched_moonlight = true;
-                            self.log(LogLevel::Action, "Launching Moonlight streaming client...");
-                            if launch_moonlight() {
-                                self.log(LogLevel::Ok, "Moonlight client spawned successfully");
-                            } else {
-                                self.log(
-                                    LogLevel::Warn,
-                                    "Could not automatically find Moonlight binary to launch",
-                                );
-                            }
-                        }
+                        self.mark_ready(
+                            "Host is fully ready and online for game streaming!",
+                            auto_launch_moonlight,
+                        );
                     } else {
                         self.status_message = format!(
                             "SSH up, waiting for Sunshine port {} to open...",

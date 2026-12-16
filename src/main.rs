@@ -137,6 +137,10 @@ pub struct CliArgs {
     #[arg(long)]
     pub sunshine_port: Option<u16>,
 
+    /// Stop once SSH answers: skip the Sunshine check and never launch Moonlight
+    #[arg(long)]
+    pub no_stream: bool,
+
     /// Override maximum wait timeout in seconds
     #[arg(long, visible_alias = "max-wait-seconds")]
     pub max_wait: Option<u64>,
@@ -203,6 +207,9 @@ pub fn apply_cli_overrides(mut profile: HostProfile, args: &CliArgs) -> HostProf
     }
     if let Some(sun_p) = args.sunshine_port {
         profile.sunshine_port = sun_p;
+    }
+    if args.no_stream {
+        profile.stream_check = false;
     }
     if let Some(mw) = args.max_wait {
         profile.max_wait_seconds = mw;

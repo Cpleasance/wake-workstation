@@ -159,6 +159,11 @@ pub struct HostProfile {
     #[serde(default = "default_sunshine_port")]
     pub sunshine_port: u16,
 
+    /// When false, the host counts as ready once SSH answers: there is no Sunshine
+    /// stage and Moonlight is never launched. For hosts used over SSH only.
+    #[serde(default = "default_stream_check")]
+    pub stream_check: bool,
+
     /// Sunshine systemd user service unit name on Linux.
     #[serde(default = "default_sunshine_service")]
     pub sunshine_service: String,
@@ -218,6 +223,9 @@ fn default_ssh_strict_host_key_checking() -> bool {
 fn default_sunshine_port() -> u16 {
     DEFAULT_SUNSHINE_PORT
 }
+fn default_stream_check() -> bool {
+    true
+}
 fn default_sunshine_service() -> String {
     DEFAULT_SUNSHINE_SERVICE.to_string()
 }
@@ -253,6 +261,7 @@ impl Default for HostProfile {
             ssh_port: default_ssh_port(),
             ssh_strict_host_key_checking: default_ssh_strict_host_key_checking(),
             sunshine_port: default_sunshine_port(),
+            stream_check: default_stream_check(),
             sunshine_service: default_sunshine_service(),
             max_wait_seconds: default_max_wait_seconds(),
             wol_resend_interval: default_wol_resend_interval(),

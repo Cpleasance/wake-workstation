@@ -821,12 +821,17 @@ impl WakeApp {
 
         ui.add_space(metrics::SPACE_SM);
         ui.checkbox(
+            &mut self.settings_edit_profile.stream_check,
+            " Wait for Sunshine and launch Moonlight",
+        )
+        .on_hover_text(
+            "Untick for a host you only use over SSH: it counts as ready once SSH answers",
+        );
+        ui.checkbox(
             &mut self.settings_edit_profile.auto_close,
             " Auto-close window when workstation is Ready",
         )
-        .on_hover_text(
-            "Automatically close application once Sunshine streaming host is fully operational",
-        );
+        .on_hover_text("Automatically close the window once the workstation is ready");
     }
 }
 

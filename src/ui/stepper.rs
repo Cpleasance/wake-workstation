@@ -5,7 +5,7 @@ use eframe::egui::{self, Color32, Frame, RichText, Rounding, Stroke, Vec2};
 
 impl WakeApp {
     pub fn render_stepper(&mut self, ui: &mut egui::Ui) {
-        let stages = [
+        let mut stages = vec![
             (
                 Stage::Wol,
                 "1. WOL BROADCAST".to_string(),
@@ -43,6 +43,10 @@ impl WakeApp {
                 ),
             ),
         ];
+        if !self.current_profile.stream_check {
+            stages.retain(|(stage, ..)| *stage != Stage::Sunshine);
+        }
+        let card_count = stages.len();
 
         let cur_stage = self.pipeline.stage;
         let stalled_stage = self.pipeline.stalled_stage;
@@ -126,13 +130,14 @@ impl WakeApp {
             let gap = metrics::SPACE_XS;
             let avail_width = ui.available_width();
             const MIN_COMFORTABLE_CARD: f32 = 130.0;
-            let one_row_card_width = (avail_width - 3.0 * gap) / 4.0;
+            let one_row_card_width =
+                (avail_width - (card_count - 1) as f32 * gap) / card_count as f32;
 
             if one_row_card_width >= MIN_COMFORTABLE_CARD {
                 ui.horizontal(|ui| {
                     for (i, (stage, label, sub, tt)) in stages.iter().enumerate() {
                         render_card(ui, one_row_card_width, label, sub, tt, *stage);
-                        if i < 3 {
+                        if i + 1 < card_count {
                             ui.add_space(gap);
                         }
                     }
@@ -144,7 +149,7 @@ impl WakeApp {
                         ui.horizontal(|ui| {
                             for (i, (stage, label, sub, tt)) in row.iter().enumerate() {
                                 render_card(ui, two_col_card_width, label, sub, tt, *stage);
-                                if i == 0 {
+                                if i == 0 && row.len() > 1 {
                                     ui.add_space(gap);
                                 }
                             }
