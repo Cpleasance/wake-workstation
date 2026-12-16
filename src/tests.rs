@@ -3520,44 +3520,99 @@ fn test_power_command_checks_gpu_jobs_unless_forced() {
     assert!(power_command("explode", false).is_err());
 }
 
-#[test]
+/// Runs the real guard script against fake nvidia-smi/sudo/systemctl/poweroff commands.
+/// Returns (exit code, stderr, whether the fake power-off ran).
 #[cfg(unix)]
-fn test_power_guard_refuses_when_gpu_jobs_listed() {
-    use crate::net::{power_command, POWER_REFUSED_EXIT};
+fn run_power_guard(name: &str, fake_nvidia_smi: &str, force: bool) -> (Option<i32>, String, bool) {
+    use crate::net::power_command;
+    use std::os::unix::fs::PermissionsExt;
 
-    // Run the real guard with a fake nvidia-smi that reports one job and a
-    // fake sudo/systemctl that would record a power-off if reached.
-    let dir = std::env::temp_dir().join(format!("wake-guard-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wake-guard-{}-{}", std::process::id(), name));
+    let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let fake = |name: &str, body: &str| {
-        let path = dir.join(name);
+    let marker = dir.join("powered_off");
+    let fake = |cmd: &str, body: &str| {
+        let path = dir.join(cmd);
         std::fs::write(&path, format!("#!/bin/sh\n{}\n", body)).unwrap();
-        use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     };
-    fake("nvidia-smi", "echo '1234, python, 9000 MiB'");
-    let marker = dir.join("powered_off");
+    fake("nvidia-smi", fake_nvidia_smi);
     for cmd in ["sudo", "systemctl", "poweroff"] {
         fake(cmd, &format!("touch {}", marker.display()));
     }
     let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
-    let run = |force: bool| {
-        std::process::Command::new("sh")
+
+    // Another test thread forking while a script was open for writing makes exec fail
+    // with "Text file busy" for a moment; retry rather than flake.
+    let mut attempt = 0;
+    let out = loop {
+        let out = std::process::Command::new("sh")
             .arg("-c")
             .arg(power_command("shutdown", force).unwrap())
             .env("PATH", &path)
             .output()
-            .unwrap()
+            .unwrap();
+        attempt += 1;
+        if attempt < 5 && String::from_utf8_lossy(&out.stderr).contains("Text file busy") {
+            std::thread::sleep(Duration::from_millis(50));
+            continue;
+        }
+        break out;
     };
-
-    let refused = run(false);
-    assert_eq!(refused.status.code(), Some(POWER_REFUSED_EXIT));
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("1234, python"));
-    assert!(!marker.exists());
-
-    let forced = run(true);
-    assert!(forced.status.success());
-    assert!(marker.exists());
-
+    let ran = marker.exists();
     std::fs::remove_dir_all(&dir).unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr).to_string(),
+        ran,
+    )
+}
+
+#[test]
+#[cfg(unix)]
+fn test_power_guard_refuses_when_gpu_jobs_listed() {
+    use crate::net::POWER_REFUSED_EXIT;
+    let (code, stderr, ran) = run_power_guard("busy", "echo '1234, python, 9000 MiB'", false);
+    assert_eq!(code, Some(POWER_REFUSED_EXIT));
+    assert!(stderr.contains("1234, python"));
+    assert!(!ran);
+}
+
+#[test]
+#[cfg(unix)]
+fn test_power_guard_force_skips_the_check() {
+    let (code, _, ran) = run_power_guard("forced", "echo '1234, python, 9000 MiB'", true);
+    assert_eq!(code, Some(0));
+    assert!(ran);
+}
+
+#[test]
+#[cfg(unix)]
+fn test_power_guard_allows_idle_gpus() {
+    let (code, _, ran) = run_power_guard("idle", "true", false);
+    assert_eq!(code, Some(0));
+    assert!(ran);
+}
+
+#[test]
+#[cfg(unix)]
+fn test_power_guard_ignores_a_broken_nvidia_smi() {
+    // A driver mismatch makes nvidia-smi print its error to stdout and exit non-zero.
+    let broken = "echo 'NVIDIA-SMI has failed because it could not communicate with the NVIDIA driver.'; exit 9";
+    let (code, _, ran) = run_power_guard("broken", broken, false);
+    assert_eq!(code, Some(0));
+    assert!(ran);
+}
+
+#[test]
+fn test_quote_windows_arg() {
+    use crate::net::quote_windows_arg;
+    assert_eq!(quote_windows_arg("stream"), "stream");
+    assert_eq!(quote_windows_arg("Low Res Desktop"), "\"Low Res Desktop\"");
+    assert_eq!(quote_windows_arg(""), "\"\"");
+    assert_eq!(quote_windows_arg(r#"say "hi""#), r#""say \"hi\"""#);
+    assert_eq!(
+        quote_windows_arg(r"C:\Program Files\"),
+        r#""C:\Program Files\\""#
+    );
 }
