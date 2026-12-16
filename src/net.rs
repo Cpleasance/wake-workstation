@@ -387,10 +387,18 @@ pub fn check_ping(host: &str, timeout_secs: u64) -> (bool, Option<f32>) {
         return (false, None);
     }
 
-    let result = if cfg!(windows) {
-        let timeout_ms = (timeout_secs * 1000).to_string();
+    let result = if cfg!(windows) || cfg!(target_os = "macos") {
+        // Windows -w and macOS -W both take milliseconds; Linux -W takes seconds.
+        let timeout_ms = (timeout_secs.max(1) * 1000).to_string();
+        let flags = if cfg!(windows) {
+            ["-n", "1", "-w"]
+        } else {
+            ["-c", "1", "-W"]
+        };
         hidden_command("ping")
-            .args(["-n", "1", "-w", &timeout_ms, host])
+            .args(flags)
+            .arg(&timeout_ms)
+            .arg(host)
             .output()
     } else {
         let timeout_s = timeout_secs.max(1).to_string();
