@@ -6,7 +6,9 @@ use crate::net::{
     create_magic_packet, execute_power_action, format_latency, parse_ping_latency,
     send_magic_packet, send_ssh_wol, validate_host_token,
 };
-use crate::pipeline::{disconnected_check_receiver, LogLevel, PipelineState, Stage};
+use crate::pipeline::{
+    disconnected_check_receiver, ready_check_receiver, LogLevel, PipelineState, Stage,
+};
 use crate::{apply_cli_overrides, default_native_options, CliArgs};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -3449,4 +3451,113 @@ fn test_launch_moonlight_stream_interface() {
         &PathBuf::from("C:\\non_existent_stream_target.lnk"),
         None
     ));
+}
+
+// ============================================================================
+// SSH-only hosts (stream_check = false) and the power action GPU guard
+// ============================================================================
+
+fn pipeline_at_ssh_with_open_port(config: &HostProfile) -> PipelineState {
+    let mut state = PipelineState::new();
+    state.stage = Stage::Ssh;
+    state.start_time = Some(Instant::now());
+    state.last_checked_stage = Some(Stage::Ssh);
+    state.pending_check = Some((Stage::Ssh, ready_check_receiver(true, true)));
+    state.tick(config, true);
+    state
+}
+
+#[test]
+fn test_ssh_only_host_is_ready_once_ssh_answers() {
+    let config = HostProfile {
+        stream_check: false,
+        ..HostProfile::default()
+    };
+    let state = pipeline_at_ssh_with_open_port(&config);
+
+    assert_eq!(state.stage, Stage::Ready);
+    assert!(state.is_finished);
+    assert!(!state.auto_launched_moonlight);
+}
+
+#[test]
+fn test_streaming_host_still_waits_for_sunshine() {
+    let config = HostProfile::default();
+    let state = pipeline_at_ssh_with_open_port(&config);
+
+    assert_eq!(state.stage, Stage::Sunshine);
+    assert!(!state.is_finished);
+}
+
+#[test]
+fn test_stream_check_defaults_on_for_old_configs() {
+    let old = r#"{"thinkstation_ip": "192.168.1.50", "mac_address": "AA:BB:CC:DD:EE:FF"}"#;
+    let cfg = import_config_json(old).unwrap();
+    assert!(cfg.get_active_profile().stream_check);
+}
+
+#[test]
+fn test_no_stream_flag_turns_stream_check_off() {
+    use clap::Parser;
+    let args = CliArgs::parse_from(["wake-workstation", "--cli", "--no-stream"]);
+    let profile = apply_cli_overrides(HostProfile::default(), &args);
+    assert!(!profile.stream_check);
+}
+
+#[test]
+fn test_power_command_checks_gpu_jobs_unless_forced() {
+    use crate::net::{power_command, POWER_REFUSED_EXIT};
+
+    let guarded = power_command("shutdown", false).unwrap();
+    assert!(guarded.contains("nvidia-smi --query-compute-apps"));
+    assert!(guarded.contains(&format!("exit {}", POWER_REFUSED_EXIT)));
+    assert!(guarded.ends_with("sudo -n poweroff || poweroff"));
+
+    let forced = power_command("shutdown", true).unwrap();
+    assert!(!forced.contains("nvidia-smi"));
+    assert!(forced.starts_with("sudo -n systemctl poweroff"));
+
+    assert!(power_command("explode", false).is_err());
+}
+
+#[test]
+#[cfg(unix)]
+fn test_power_guard_refuses_when_gpu_jobs_listed() {
+    use crate::net::{power_command, POWER_REFUSED_EXIT};
+
+    // Run the real guard with a fake nvidia-smi that reports one job and a
+    // fake sudo/systemctl that would record a power-off if reached.
+    let dir = std::env::temp_dir().join(format!("wake-guard-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = |name: &str, body: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{}\n", body)).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    fake("nvidia-smi", "echo '1234, python, 9000 MiB'");
+    let marker = dir.join("powered_off");
+    for cmd in ["sudo", "systemctl", "poweroff"] {
+        fake(cmd, &format!("touch {}", marker.display()));
+    }
+    let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
+    let run = |force: bool| {
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(power_command("shutdown", force).unwrap())
+            .env("PATH", &path)
+            .output()
+            .unwrap()
+    };
+
+    let refused = run(false);
+    assert_eq!(refused.status.code(), Some(POWER_REFUSED_EXIT));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("1234, python"));
+    assert!(!marker.exists());
+
+    let forced = run(true);
+    assert!(forced.status.success());
+    assert!(marker.exists());
+
+    std::fs::remove_dir_all(&dir).unwrap();
 }
