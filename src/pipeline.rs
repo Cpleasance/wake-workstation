@@ -742,6 +742,19 @@ pub(crate) fn disconnected_check_receiver() -> Receiver<CheckResult> {
     rx
 }
 
+/// A receiver that already holds a check result, so tests can drive a stage change.
+#[cfg(test)]
+pub(crate) fn ready_check_receiver(ping_alive: bool, port_open: bool) -> Receiver<CheckResult> {
+    let (tx, rx) = mpsc::channel();
+    tx.send(CheckResult {
+        ping_alive,
+        latency: Some(1.0),
+        port_open,
+    })
+    .unwrap();
+    rx
+}
+
 /// Runs the multi-stage wake sequence in headless terminal CLI mode.
 pub fn run_cli_pipeline(config: HostProfile, auto_launch_moonlight: bool) -> Result<(), String> {
     let mut state = PipelineState::new();
